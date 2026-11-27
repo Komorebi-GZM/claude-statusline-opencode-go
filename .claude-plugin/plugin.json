@@ -1,0 +1,23 @@
+{
+  "name": "opencode-go-statusline",
+  "description": "Claude Code status line for OpenCode Go subscriptions: context window, prompt-cache health, and the real rolling/weekly/monthly quota from the OpenCode Go usage endpoint.",
+  "version": "1.0.0",
+  "author": {
+    "name": "Komorebi-GZM",
+    "url": "https://github.com/Komorebi-GZM"
+  },
+  "homepage": "https://github.com/Komorebi-GZM/claude-statusline-opencode-go",
+  "repository": "https://github.com/Komorebi-GZM/claude-statusline-opencode-go",
+  "license": "MIT",
+  "keywords": [
+    "statusline",
+    "status-line",
+    "opencode",
+    "opencode-go",
+    "zen",
+    "quota",
+    "usage",
+    "context-window",
+    "claude-code"
+  ]
+}

@@ -1,0 +1,26 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install jq (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y jq
+      - name: Run test suite
+        run: bash tests/run.sh
+      - name: Validate plugin manifests
+        run: |
+          jq -e '.name and .version' .claude-plugin/plugin.json > /dev/null
+          jq -e '.name and .plugins[0].name' .claude-plugin/marketplace.json > /dev/null
+          echo "manifests ok"

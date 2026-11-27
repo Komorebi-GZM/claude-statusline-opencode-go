@@ -1,0 +1,27 @@
+{
+  "name": "opencode-go-statusline",
+  "owner": {
+    "name": "Komorebi-GZM",
+    "url": "https://github.com/Komorebi-GZM"
+  },
+  "metadata": {
+    "description": "Claude Code status line for OpenCode Go subscriptions - context, prompt cache, and real quota",
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "opencode-go-statusline",
+      "source": "./",
+      "description": "Status line for Claude Code running on an OpenCode Go subscription. Shows context window usage, prompt-cache health, and the subscription's rolling / weekly / monthly quota pulled from the OpenCode Go usage API (not available through Claude's built-in rate_limits).",
+      "category": "monitoring",
+      "tags": [
+        "statusline",
+        "opencode-go",
+        "quota",
+        "usage",
+        "context",
+        "monitoring"
+      ]
+    }
+  ]
+}

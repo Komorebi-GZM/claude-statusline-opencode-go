@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
 # opencode-go-statusline — Claude Code status line
 # Shows: model, context window usage, prompt-cache health, and OpenCode Go quota
-# (rolling / weekly / monthly) pulled from the OpenCode Go usage endpoint.
+# (rolling 5-hour / weekly / monthly) from the OpenCode Go usage endpoint.
+#
+# Quota endpoint (documented): GET https://opencode.ai/inference/go/v1/usage
+#   curl https://opencode.ai/inference/go/v1/usage -H "Authorization: Bearer <token>"
+#   -> {"usage":{"rolling":{"status":"ok","percent":30,"resetsAt":"..."}, "weekly":{...}, "monthly":{...}}}
+# https://opencode.ai/docs/go/
 #
 # Reads Claude Code's status line JSON on stdin.
 # https://code.claude.com/docs/en/statusline
 
 set -f
 
-VERSION="1.0.0"
+VERSION="1.1.0"
 
 # ---------------------------------------------------------------- settings ----
 CONF_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
@@ -25,12 +30,25 @@ KEY="${OPENCODE_GO_API_KEY:-}"
 
 CACHE_TTL="${STATUSLINE_CACHE_TTL:-60}"
 
+# ---------------------------------------------------------------- endpoints ----
+# The documented endpoint lives on the inference host, even when Claude Code is
+# pointed at the zen gateway, so try it first and keep the configured base as a
+# fallback for gateways that only expose the usage path locally.
+USAGE_PRIMARY=""
+USAGE_FALLBACK=""
+case "$BASE" in
+  *opencode.ai*)
+    USAGE_PRIMARY="https://opencode.ai/inference/go/v1/usage"
+    USAGE_FALLBACK="${BASE%/}/v1/usage"
+    ;;
+esac
+
 # ------------------------------------------------------------------ labels ----
 case "${STATUSLINE_LANG:-${LANG:-en}}" in
   zh*) L_CTX="上下文"; L_CACHE="缓存"; L_QUOTA="额度"
-       L_ROLL="窗口"; L_WEEK="周"; L_MONTH="月"; L_NA="—" ;;
+       L_ROLL="5h"; L_WEEK="周"; L_MONTH="月"; L_NA="—" ;;
   *)   L_CTX="ctx"; L_CACHE="cache"; L_QUOTA="quota"
-       L_ROLL="roll"; L_WEEK="week"; L_MONTH="month"; L_NA="n/a" ;;
+       L_ROLL="5h"; L_WEEK="week"; L_MONTH="month"; L_NA="n/a" ;;
 esac
 
 # ------------------------------------------------------------------ colors ----
@@ -90,53 +108,63 @@ int_of() { # prints leading integer of "18.4" -> 18 ; empty -> 0
   printf '%s' "$v"
 }
 
-# ------------------------------------------------------------ quota source ----
-# Priority: STATUSLINE_QUOTA_JSON (tests/offline) -> OpenCode Go endpoint.
-usage_json=""
-case "$BASE" in
-  *opencode.ai*)
-    if [ -n "${STATUSLINE_QUOTA_JSON:-}" ]; then
-      usage_json="$STATUSLINE_QUOTA_JSON"
-    elif [ -z "${STATUSLINE_NO_NETWORK:-}" ] && [ -n "$KEY" ] && command -v curl >/dev/null 2>&1; then
-      CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/opencode-go-statusline"
-      mkdir -p "$CACHE_DIR" 2>/dev/null || CACHE_DIR="${TMPDIR:-/tmp}"
-      CACHE_FILE="$CACHE_DIR/quota-$(printf '%s' "$KEY" | { md5 -q 2>/dev/null || md5sum 2>/dev/null | cut -d' ' -f1; })"
+valid_usage() { printf '%s' "${1:-}" | jq -e '.usage.rolling.percent != null' >/dev/null 2>&1; }
 
-      fetch_usage() { # never blocks the status line
-        local body
-        body=$(curl -sS --max-time 6 "$BASE/v1/usage" -H "Authorization: Bearer $KEY" 2>/dev/null)
-        if printf '%s' "$body" | jq -e '.usage.rolling.percent' >/dev/null 2>&1; then
-          printf '%s' "$body" > "$CACHE_FILE.tmp.$$" 2>/dev/null && mv -f "$CACHE_FILE.tmp.$$" "$CACHE_FILE" 2>/dev/null
-        fi
-      }
-
-      stale=1
-      if [ -f "$CACHE_FILE" ]; then
-        usage_json=$(cat "$CACHE_FILE" 2>/dev/null)
-        age=$(( $(date +%s) - $(stat -f %m "$CACHE_FILE" 2>/dev/null || stat -c %Y "$CACHE_FILE" 2>/dev/null || echo 0) ))
-        (( age < CACHE_TTL )) && stale=0
-      fi
-      if [ -n "$usage_json" ]; then
-        (( stale )) && { ( fetch_usage & ) >/dev/null 2>&1; }
-      else
-        usage_json=$(curl -sS --max-time 3 "$BASE/v1/usage" -H "Authorization: Bearer $KEY" 2>/dev/null)
-        if printf '%s' "$usage_json" | jq -e '.usage.rolling.percent' >/dev/null 2>&1; then
-          printf '%s' "$usage_json" > "$CACHE_FILE" 2>/dev/null
-        else
-          usage_json=""
-        fi
-      fi
+# Populates $1 (variable name) with a usage payload, trying each candidate URL.
+try_endpoints() { # $1 = out var, $2 = max timeout
+  local out var=$1 timeout=$2 body url
+  for url in "$USAGE_PRIMARY" "$USAGE_FALLBACK"; do
+    [ -z "$url" ] && continue
+    body=$(curl -sS --max-time "$timeout" "$url" -H "Authorization: Bearer $KEY" 2>/dev/null)
+    if valid_usage "$body"; then
+      eval "$var=\$body"
+      return 0
     fi
-    ;;
-esac
+  done
+  return 1
+}
+
+# ------------------------------------------------------------ quota source ----
+usage_json=""
+if [ -n "$USAGE_PRIMARY" ]; then
+  if [ -n "${STATUSLINE_QUOTA_JSON:-}" ]; then
+    usage_json="$STATUSLINE_QUOTA_JSON"
+  elif [ -z "${STATUSLINE_NO_NETWORK:-}" ] && [ -n "$KEY" ] && command -v curl >/dev/null 2>&1; then
+    CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/opencode-go-statusline"
+    mkdir -p "$CACHE_DIR" 2>/dev/null || CACHE_DIR="${TMPDIR:-/tmp}"
+    CACHE_FILE="$CACHE_DIR/quota-$(printf '%s' "$KEY" | { md5 -q 2>/dev/null || md5sum 2>/dev/null | cut -d' ' -f1; })"
+
+    fetch_usage() { # never blocks the status line
+      local body=""
+      if try_endpoints body 6; then
+        printf '%s' "$body" > "$CACHE_FILE.tmp.$$" 2>/dev/null && mv -f "$CACHE_FILE.tmp.$$" "$CACHE_FILE" 2>/dev/null
+      fi
+    }
+
+    stale=1
+    if [ -f "$CACHE_FILE" ]; then
+      usage_json=$(cat "$CACHE_FILE" 2>/dev/null)
+      age=$(( $(date +%s) - $(stat -f %m "$CACHE_FILE" 2>/dev/null || stat -c %Y "$CACHE_FILE" 2>/dev/null || echo 0) ))
+      (( age < CACHE_TTL )) && stale=0
+    fi
+    if [ -n "$usage_json" ]; then
+      (( stale )) && { ( fetch_usage & ) >/dev/null 2>&1; }
+    else
+      try_endpoints usage_json 3 || usage_json=""
+      valid_usage "$usage_json" && printf '%s' "$usage_json" > "$CACHE_FILE" 2>/dev/null
+    fi
+  fi
+fi
 
 # Fallback: official Claude.ai subscription limits arrive on stdin.
-if [ -z "$usage_json" ]; then
+if ! valid_usage "$usage_json"; then
   fh=$(printf '%s' "$input" | jq -r '.rate_limits.five_hour.used_percentage // empty' 2>/dev/null)
   sd=$(printf '%s' "$input" | jq -r '.rate_limits.seven_day.used_percentage // empty' 2>/dev/null)
   if [ -n "$fh" ] || [ -n "$sd" ]; then
     usage_json=$(jq -nc --arg f "${fh:-}" --arg s "${sd:-}" \
       '{usage:{rolling:{percent:($f|tonumber? // null)},weekly:{percent:($s|tonumber? // null)}}}' 2>/dev/null)
+  else
+    usage_json=""
   fi
 fi
 
@@ -162,17 +190,22 @@ if [ -n "$ctx_pct" ]; then
   out+="  ${C_DIM}${L_CTX}${C_RST} $(color_for "$p")$(bar "$p")${C_RST} ${p}%${size_lbl}${cache_seg}"
 fi
 
-if [ -n "$usage_json" ]; then
+if valid_usage "$usage_json"; then
   seg=""
-  for pair in "${L_ROLL}:$(printf '%s' "$usage_json" | jq -r '.usage.rolling.percent // empty' 2>/dev/null)" \
-              "${L_WEEK}:$(printf '%s' "$usage_json" | jq -r '.usage.weekly.percent // empty' 2>/dev/null)" \
-              "${L_MONTH}:$(printf '%s' "$usage_json" | jq -r '.usage.monthly.percent // empty' 2>/dev/null)"; do
+  for pair in "${L_ROLL}:rolling" "${L_WEEK}:weekly" "${L_MONTH}:monthly"; do
     lbl=${pair%%:*}
-    val=${pair#*:}
-    [ -z "$val" ] && continue
+    meter=${pair#*:}
+    val=$(printf '%s' "$usage_json" | jq -r ".usage.${meter}.percent // empty" 2>/dev/null)
+    st=$(printf '%s' "$usage_json" | jq -r ".usage.${meter}.status // empty" 2>/dev/null)
+    [ -z "$val" ] && [ "$st" != "rate-limited" ] && continue
     v=$(int_of "$val")
+    if [ "$st" = "rate-limited" ] && (( v < 100 )); then v=100; fi
     [ -n "$seg" ] && seg+=" ${C_DIM}·${C_RST} "
-    seg+="${C_DIM}${lbl}${C_RST} $(color_for "$v")${v}%${C_RST}"
+    if [ "$st" = "rate-limited" ]; then
+      seg+="${C_DIM}${lbl}${C_RST} ${C_BAD}${v}%⛔${C_RST}"
+    else
+      seg+="${C_DIM}${lbl}${C_RST} $(color_for "$v")${v}%${C_RST}"
+    fi
   done
   if [ -n "$seg" ]; then
     out+="  ${C_DIM}${L_QUOTA}${C_RST} ${seg}"

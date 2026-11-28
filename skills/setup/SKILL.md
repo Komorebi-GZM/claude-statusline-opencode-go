@@ -94,12 +94,13 @@ Then check the quota source resolves (skip if the user is not on OpenCode Go):
 BASE=$(jq -r '.env.ANTHROPIC_BASE_URL // empty' "$CONF_DIR/settings.json" 2>/dev/null)
 KEY=$(jq -r '.env.ANTHROPIC_API_KEY // empty' "$CONF_DIR/settings.json" 2>/dev/null)
 printf 'base=%s key=%s\n' "${BASE:-unset}" "$([ -n "$KEY" ] && echo set || echo unset)"
-curl -sS --max-time 8 "${BASE%/}/v1/usage" -H "Authorization: Bearer $KEY" | head -c 300
+curl -sS --max-time 8 "https://opencode.ai/inference/go/v1/usage" -H "Authorization: Bearer $KEY" | head -c 300
 ```
 
 - `{"usage":{"rolling":...` → real quota numbers will render.
 - `401` → key or plan problem; quota will show `n/a`, context and cache still work.
-- `404` → the endpoint changed; report it rather than editing the script.
+- `404` → the documented endpoint moved; report it rather than editing the script. The
+  script also falls back to `${BASE%/}/v1/usage`, so check that one before concluding.
 
 ## Step 6 — Uninstall (only when `$ARGUMENTS` says uninstall)
 

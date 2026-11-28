@@ -13,7 +13,7 @@
 
 set -f
 
-VERSION="1.1.0"
+VERSION="1.1.1"
 
 # ---------------------------------------------------------------- settings ----
 CONF_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
@@ -44,7 +44,21 @@ case "$BASE" in
 esac
 
 # ------------------------------------------------------------------ labels ----
-case "${STATUSLINE_LANG:-${LANG:-en}}" in
+# macOS terminals often leave LANG unset (or C.UTF-8), so fall back to the
+# system locale before defaulting to English.
+LANG_SEL="${STATUSLINE_LANG:-}"
+if [ -z "$LANG_SEL" ]; then
+  LANG_SEL="${LANG:-}"
+  case "$LANG_SEL" in
+    "" | C | C.UTF-8 | POSIX | C.utf8 | c.utf8)
+      case "${OSTYPE:-}" in
+        darwin*) LANG_SEL=$(defaults read -g AppleLocale 2>/dev/null || echo "") ;;
+      esac
+      ;;
+  esac
+fi
+
+case "$LANG_SEL" in
   zh*) L_CTX="上下文"; L_CACHE="缓存"; L_QUOTA="额度"
        L_ROLL="5h"; L_WEEK="周"; L_MONTH="月"; L_NA="—" ;;
   *)   L_CTX="ctx"; L_CACHE="cache"; L_QUOTA="quota"
